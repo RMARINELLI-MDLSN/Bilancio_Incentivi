@@ -1,0 +1,30 @@
+[
+  {
+    "origine": {
+      "foglio": "PRIMA SCHEDA",
+      "cella": "C1"
+    },
+    "destinazione": {
+      "campo_interfaccia": "ragione_sociale"
+    }
+  },
+  {
+    "origine": {
+      "campo_interfaccia": "ragione_sociale"
+    },
+    "destinazione": {
+      "foglio": "SCHEDA FINALE",
+      "cella": "D4"
+    }
+  },
+  {
+    "origine": {
+      "foglio": "PRIMA SCHEDA",
+      "cella": "C2"
+    },
+    "destinazione": {
+      "foglio": "SCHEDA FINALE",
+      "cella": "D7"
+    }
+  }
+]
