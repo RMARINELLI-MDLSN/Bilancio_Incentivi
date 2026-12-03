@@ -1,0 +1,8 @@
+{
+  "template_output": "Template_Output.xlsx",
+  "file_mappature": "mappature.json",
+  "formato_nome_file": "Tool_valutazione_OPP_{ragione_sociale}_{data_esportazione}.xlsx",
+  "formato_data": "%Y%m%d_%H%M%S",
+  "link_rna": "https://www.incentivitalia.gov.it/rna/rna-trasparenza/aiuti",
+  "versione": "1.0"
+}
