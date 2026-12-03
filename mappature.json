@@ -1,28 +1,36 @@
 [
   {
-    "origine": {
+    "sorgente": {
+      "tipo": "bilancio",
       "foglio": "PRIMA SCHEDA",
       "cella": "C1"
     },
     "destinazione": {
+      "tipo": "interfaccia",
+      "sezione": "",
       "campo_interfaccia": "ragione_sociale"
     }
   },
   {
-    "origine": {
+   "sorgente": {
+      "tipo":  "interfaccia",
+      "sezione": "",
       "campo_interfaccia": "ragione_sociale"
     },
     "destinazione": {
+      "tipo":  "file",
       "foglio": "SCHEDA FINALE",
       "cella": "D4"
     }
   },
   {
-    "origine": {
+    "sorgente": {
+      "tipo": "bilancio",
       "foglio": "PRIMA SCHEDA",
       "cella": "C2"
     },
     "destinazione": {
+      "tipo":  "file",
       "foglio": "SCHEDA FINALE",
       "cella": "D7"
     }

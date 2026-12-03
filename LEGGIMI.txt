@@ -1,54 +1,59 @@
 TOOL BILANCIO
 
-Estrai tutti i file nella stessa cartella.
-Installa: python -m pip install -r requirements.txt
+Estrai tutti i file insieme. Installa Python 3 con Tkinter.
+Installa dipendenze: python -m pip install -r requirements.txt
 Avvia: python interfaccia_bilancio.py
-Richiede Python 3 con Tkinter.
 
 CONFIGURAZIONE
-config.json contiene template_output (percorso .xlsx), file_mappature
-(percorso JSON), formato_nome_file e formato_data. I percorsi relativi
-partono dalla cartella di config.json. Su Windows puoi usare / nei percorsi.
-Nome predefinito: Tool_valutazione_OPP_{ragione_sociale}_{data_esportazione}.xlsx
-Data predefinita: %Y%m%d_%H%M%S (anno mese giorno_ore minuti secondi).
-Le impostazioni vengono rilette a ogni clic su Genera File.
+config.json gestisce template_output, file_mappature, formato_nome_file,
+formato_data, link_rna e versione (visualizzata all’avvio).
+I percorsi relativi partono dalla cartella di config.json.
+Le mappature sono ora nel file mappatura.json, nel nuovo formato tipizzato.
 
 MAPPATURE
-mappature.json contiene la lista di coppie origine/destinazione.
-Entrambi i lati possono essere:
-- una cella Excel: {"foglio": "PRIMA SCHEDA", "cella": "C1"}
-- un campo UI: {"campo_interfaccia": "ragione_sociale"}
-Le celle di origine appartengono al Bilancio; quelle di destinazione al template.
-Ogni destinazione deve essere unica. I cicli tra campi sono segnalati come errori.
-Le dipendenze vengono risolte automaticamente, indipendentemente dall’ordine.
+Ogni elemento ha sorgente e destinazione, entrambe con tipo obbligatorio.
+Sorgenti ammesse:
+- {"tipo": "bilancio", "foglio": "PRIMA SCHEDA", "cella": "C1"}
+- {"tipo": "interfaccia", "sezione": "", "campo_interfaccia": "ragione_sociale"}
+Destinazioni ammesse:
+- {"tipo": "interfaccia", "sezione": "", "campo_interfaccia": "ragione_sociale"}
+- {"tipo": "file", "foglio": "SCHEDA FINALE", "cella": "D4"}
 
-Il file incluso implementa PRIMA SCHEDA!C1 -> ragione_sociale -> SCHEDA FINALE!D4.
-La ragione sociale viene usata anche nel nome del file generato.
-Tutti i campi elencati in fondo sono utilizzabili come origine e destinazione.
+Il vecchio attributo origine è sostituito da sorgente. Aggiorna eventuali
+configurazioni personalizzate aggiungendo tipo a entrambi i lati.
+Ogni destinazione deve essere unica. Le celle destinazione appartengono
+al template; le celle sorgente al documento scelto in Bilancio.
+
+La configurazione inclusa applica:
+1. Bilancio PRIMA SCHEDA!C1 -> interfaccia ragione_sociale.
+2. Interfaccia ragione_sociale -> file SCHEDA FINALE!D4.
+3. Bilancio PRIMA SCHEDA!C2 -> file SCHEDA FINALE!D7.
 
 COMPORTAMENTO
-Selezionando il Bilancio si eseguono le mappature con destinazione interfaccia.
-Puoi poi modificare o svuotare qualsiasi campo.
-Genera File esegue soltanto le mappature con destinazione Excel: i campi UI
-vengono letti nel loro stato corrente e non vengono ricaricati dal Bilancio.
-Il nome del file usa la ragione sociale corrente, comprese modifiche manuali.
-Nella configurazione inclusa, dopo aver importato C1 non è più necessario
-accedere al file di input per esportare.
-Le eventuali mappature dirette Excel -> Excel leggono invece il Bilancio.
-Per reimportare i valori nei campi, seleziona nuovamente il Bilancio.
-Modificare mappature.json non ricarica automaticamente i campi UI.
-I valori dei campi UI sono testo e conservano gli zeri iniziali.
-I campi vuoti svuotano le destinazioni. Le formule Excel richiedono un
-risultato calcolato e salvato da Excel. Il template originale resta invariato.
-Il pulsante Elenco trasparenza non è ancora collegato alle mappature.
+Seleziona Bilancio esegue soltanto le mappature verso l’interfaccia.
+Genera File esegue soltanto le mappature verso il file, senza reimportare
+i campi: modifiche e svuotamenti manuali vengono conservati.
+Il nome del file usa la ragione sociale corrente.
+Le mappature dirette bilancio -> file leggono i valori del Bilancio al
+momento dell’esportazione: per C2 -> D7 il file deve essere disponibile.
+Per reimportare i campi, seleziona nuovamente il Bilancio.
+Le formule sorgente richiedono risultati già calcolati e salvati da Excel.
+Le sorgenti vuote svuotano le destinazioni; i campi UI sono testo e
+conservano gli zeri iniziali. Il template originale resta invariato.
+Elenco trasparenza non è ancora collegato alle mappature.
 
-NOME FILE
-Sono ammessi {ragione_sociale} e {data_esportazione}; l’estensione deve essere .xlsx.
-%Y anno, %m mese, %d giorno, %H ore (24h), %M minuti, %S secondi.
-Si usa l’ora locale del computer. I caratteri non ammessi vengono sostituiti
-con _. Con ragione sociale vuota, gli underscore consecutivi diventano uno.
+NOME E VERSIONE
+formato_nome_file ammette {ragione_sociale} e {data_esportazione}; deve
+terminare con .xlsx. formato_data usa %Y anno, %m mese, %d giorno,
+%H ore, %M minuti, %S secondi. Ora locale del computer.
+Caratteri non ammessi nei nomi file vengono sostituiti con _.
+Con ragione sociale vuota gli underscore consecutivi diventano uno.
+Modifica versione, ad esempio "1.1.0", e riavvia per aggiornare Rev.
+Link RNA apre l’indirizzo link_rna nel browser.
 
-CAMPI INTERFACCIA DISPONIBILI
+CAMPI INTERFACCIA
+Per compatibilità, Sede legale usa unita_produttiva_ e Localizzazione
+prevista usa unita_secondaria_. Identificatori disponibili:
 ateco_prevalente
 ateco_secondario
 codice_fiscale
@@ -66,3 +71,17 @@ unita_secondaria_comune
 unita_secondaria_indirizzo
 unita_secondaria_provincia
 unita_secondaria_regione
+
+SEZIONI INTERFACCIA
+sezione è supportata sia in sorgente sia in destinazione.
+- "": campo identificato dal nome completo esistente (ragione_sociale,
+  unita_produttiva_comune, ecc.). Omettere sezione equivale a "".
+- "dati_anagrafici": ragione_sociale, forma_giuridica, codice_fiscale,
+  partita_iva, occupati_ula, ateco_prevalente.
+- "sede_legale": regione, provincia, cap, comune, indirizzo.
+- "progetto_investimento": regione, provincia, cap, comune, indirizzo,
+  ateco_secondario.
+Esempio: {"tipo":"interfaccia", "sezione":"sede_legale", "campo_interfaccia":"comune"}.
+Le sezioni distinguono i campi omonimi; i nomi non validi sono segnalati.
+La configurazione inclusa usa sezione vuota come nell’esempio fornito.
+Genera File mantiene i valori correnti dell’interfaccia.

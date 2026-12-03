@@ -4,7 +4,7 @@ Avvio: python interfaccia_bilancio.py
 Richiede Python 3 con Tkinter (su Ubuntu/Debian: python3-tk).
 Dipendenza: pip install openpyxl
 Template e file delle mappature si configurano in config.json accanto allo script.
-Le mappature sono contenute separatamente in mappature.json.
+Le mappature sono contenute separatamente in mappatura.json.
 I percorsi relativi sono risolti rispetto alla cartella del file config.json.
 I menu sono editabili. Province, comuni, CAP e ATECO possono essere
 popolati collegando i propri elenchi tramite ELENCHI.
@@ -14,6 +14,8 @@ import json
 import os
 import re
 import tempfile
+import webbrowser
+from urllib.parse import urlparse
 from string import Formatter
 from datetime import datetime
 import math
@@ -42,6 +44,31 @@ CAMPI_INTERFACCIA = {
      for campo in ("regione", "provincia", "cap", "comune", "indirizzo")}
 
 
+SEZIONI_INTERFACCIA = {
+    "": {campo: campo for campo in CAMPI_INTERFACCIA},
+    "dati_anagrafici": {campo: campo for campo in (
+        "ragione_sociale", "forma_giuridica", "codice_fiscale", "partita_iva",
+        "occupati_ula", "ateco_prevalente")},
+    "sede_legale": {campo: f"unita_produttiva_{campo}" for campo in (
+        "regione", "provincia", "cap", "comune", "indirizzo")},
+    "progetto_investimento": {
+        **{campo: f"unita_secondaria_{campo}" for campo in (
+            "regione", "provincia", "cap", "comune", "indirizzo")},
+        "ateco_secondario": "ateco_secondario",
+    },
+}
+
+
+def risolvi_campo_interfaccia(riferimento):
+    sezione = riferimento.get("sezione", "")
+    campo = riferimento.get("campo_interfaccia")
+    if not isinstance(sezione, str) or sezione not in SEZIONI_INTERFACCIA:
+        raise ValueError(f"Sezione interfaccia non valida: {sezione!r}.")
+    if not isinstance(campo, str) or campo not in SEZIONI_INTERFACCIA[sezione]:
+        raise ValueError(f"Campo {campo!r} non valido nella sezione {sezione!r}.")
+    return SEZIONI_INTERFACCIA[sezione][campo]
+
+
 def nome_esportazione(ragione_sociale, formato_nome_file, formato_data, istante=None):
     """Applica il formato configurato usando la data e ora locali."""
     if not isinstance(formato_nome_file, str) or not formato_nome_file.endswith(".xlsx"):
@@ -67,6 +94,18 @@ def nome_esportazione(ragione_sociale, formato_nome_file, formato_data, istante=
     if len(nome.encode("utf-8")) > 240:
         raise ValueError("Il nome generato è troppo lungo: abbrevia il formato o la ragione sociale.")
     return nome
+
+
+def leggi_versione(percorso=None):
+    """Versione visualizzata, letta dalla configurazione all'avvio."""
+    percorso = Path(percorso) if percorso else Path(__file__).with_name("config.json")
+    config = json.loads(percorso.read_text(encoding="utf-8-sig"))
+    if not isinstance(config, dict):
+        raise ValueError("config.json deve contenere un oggetto JSON.")
+    versione = config.get("versione")
+    if not isinstance(versione, str) or not versione.strip():
+        raise ValueError('Configura "versione" come testo non vuoto, ad esempio "1.1.0".')
+    return versione.strip()
 
 
 def carica_config(percorso=None):
@@ -101,15 +140,22 @@ def carica_config(percorso=None):
     for i, mappa in enumerate(mappature, 1):
         if not isinstance(mappa, dict):
             raise ValueError(f"Mappatura {i}: deve essere un oggetto JSON.")
-        for lato in ("origine", "destinazione"):
+        for lato in ("sorgente", "destinazione"):
             campo = mappa.get(lato)
             if not isinstance(campo, dict):
                 raise ValueError(f"Mappatura {i}: manca {lato}.")
-            if "campo_interfaccia" in campo:
-                if (set(campo) != {"campo_interfaccia"} or not isinstance(campo["campo_interfaccia"], str)
-                        or campo["campo_interfaccia"] not in CAMPI_INTERFACCIA):
-                    raise ValueError(f'Mappatura {i}: campo interfaccia non valido: {campo.get("campo_interfaccia")!r}.')
+            tipi = ("bilancio", "interfaccia") if lato == "sorgente" else ("interfaccia", "file")
+            if campo.get("tipo") not in tipi:
+                raise ValueError(f"Mappatura {i}: tipo {lato} non valido; valori ammessi: {', '.join(tipi)}.")
+            if campo["tipo"] == "interfaccia":
+                if set(campo) not in ({"tipo", "campo_interfaccia"}, {"tipo", "sezione", "campo_interfaccia"}):
+                    raise ValueError(f"Mappatura {i}: usa tipo, sezione e campo_interfaccia.")
+                # Normalizzazione interna; il JSON originale resta invariato.
+                campo["campo_interfaccia"] = risolvi_campo_interfaccia(campo)
+                campo["sezione"] = ""
                 continue
+            if set(campo) != {"tipo", "foglio", "cella"}:
+                raise ValueError(f"Mappatura {i}: {lato} deve contenere tipo, foglio e cella.")
             if not isinstance(campo.get("foglio"), str) or not campo["foglio"].strip():
                 raise ValueError(f"Mappatura {i}: foglio {lato} non valido.")
             cella = campo.get("cella")
@@ -121,7 +167,7 @@ def carica_config(percorso=None):
             campo["cella"] = cella.upper()
             campo["foglio"] = campo["foglio"].strip()
         dest = mappa["destinazione"]
-        chiave = (("interfaccia", dest["campo_interfaccia"]) if "campo_interfaccia" in dest
+        chiave = (("interfaccia", dest["campo_interfaccia"]) if dest["tipo"] == "interfaccia"
                   else ("excel", dest["foglio"].casefold(), dest["cella"]))
         if chiave in destinazioni:
             raise ValueError(f"Mappatura {i}: destinazione duplicata {chiave}.")
@@ -150,13 +196,13 @@ def leggi_mappature(bilancio, mappature, campi=None):
     iniziali = {nome: valore.get() if hasattr(valore, "get") else valore
                 for nome, valore in campi.items()}
     produttori = {m["destinazione"]["campo_interfaccia"]: i
-                  for i, m in enumerate(mappature) if "campo_interfaccia" in m["destinazione"]}
+                  for i, m in enumerate(mappature) if m["destinazione"]["tipo"] == "interfaccia"}
     libri = []
     risolti = {}
     in_corso = set()
     sorgente = formule = None
     try:
-        if any("foglio" in m["origine"] for m in mappature):
+        if any(m["sorgente"]["tipo"] == "bilancio" for m in mappature):
             percorso = Path(bilancio)
             if not percorso.is_file() or percorso.suffix.lower() != ".xlsx":
                 raise ValueError("Seleziona un file Bilancio Excel in formato .xlsx.")
@@ -171,8 +217,8 @@ def leggi_mappature(bilancio, mappature, campi=None):
             if indice in in_corso:
                 raise ValueError("Le mappature contengono un ciclo tra campi dell’interfaccia.")
             in_corso.add(indice)
-            origine = mappature[indice]["origine"]
-            if "campo_interfaccia" in origine:
+            origine = mappature[indice]["sorgente"]
+            if origine["tipo"] == "interfaccia":
                 nome = origine["campo_interfaccia"]
                 if nome in produttori:
                     valore = risolvi(produttori[nome])
@@ -220,11 +266,11 @@ def esporta_excel(bilancio, template, destinazione, mappature, valori=None):
     vuote = []
     try:
         for mappa, valore in zip(mappature, valori):
-            origine, dest = mappa["origine"], mappa["destinazione"]
-            if "campo_interfaccia" in dest:
+            origine, dest = mappa["sorgente"], mappa["destinazione"]
+            if dest["tipo"] == "interfaccia":
                 continue
             if valore is None or valore == "":
-                riferimento = (origine["campo_interfaccia"] if "campo_interfaccia" in origine
+                riferimento = (origine["campo_interfaccia"] if origine["tipo"] == "interfaccia"
                                else f'{origine["foglio"]}!{origine["cella"]}')
                 if riferimento not in vuote:
                     vuote.append(riferimento)
@@ -253,7 +299,7 @@ class BilancioApp(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Tool Bilancio Mendelsohn")
-        self.geometry("920x646")
+        self.geometry("1154x810")
         self.resizable(False, False)
         self.configure(bg=self.GRIGIO)
         self.option_add("*Font", ("Arial", 10))
@@ -267,30 +313,50 @@ class BilancioApp(tk.Tk):
 
         bordo = tk.Frame(self, bg=self.GRIGIO, highlightbackground="black", highlightthickness=2)
         bordo.place(x=0, y=0, relwidth=1, relheight=1)
-        self.etichetta(bordo, "Tool Bilancio Mendelsohn", 103, 17, grassetto=True)
-        self.etichetta(bordo, "Rev. 1.0", 772, 17)
+        self.etichetta(bordo, "Tool Bilancio Mendelsohn", 130, 22, grassetto=True)
+        try:
+            versione = leggi_versione()
+        except (OSError, ValueError) as errore:
+            versione = "N/D"
+            messagebox.showwarning("Configurazione versione", str(errore), parent=self)
+        versione_label = self.etichetta(bordo, f"Rev. {versione}", 870, 22)
+        versione_label.configure(anchor="e")
+        versione_label.place(width=215)
 
-        sorgenti = self.pannello(bordo, 50, 47, 817, 133, self.VERDE)
+        sorgenti = self.pannello(bordo, 64, 59, 1025, 165, self.VERDE)
         self.etichetta(sorgenti, "File sorgente", 2, 1, grassetto=True)
-        self.riga_file(sorgenti, "Bilancio", "bilancio", 31)
-        self.riga_file(sorgenti, "Elenco trasparenza", "elenco_trasparenza", 81)
+        self.riga_file(sorgenti, "Bilancio", "bilancio", 39)
+        self.riga_file(sorgenti, "Elenco trasparenza", "elenco_trasparenza", 101)
+        self.pulsante(sorgenti, "Link RNA", self.apri_link_rna, 830, 121, 130)
 
-        dati = self.pannello(bordo, 50, 195, 817, 401, self.AZZURRO)
-        self.etichetta(dati, "Dati cliente", 2, 1, grassetto=True)
-        self.campo(dati, "Ragione sociale", "ragione_sociale", 50, 33)
-        self.campo(dati, "Forma giuridica", "forma_giuridica", 305, 33)
-        self.campo(dati, "Codice fiscale", "codice_fiscale", 50, 65)
-        self.campo(dati, "Partita IVA", "partita_iva", 305, 65)
-        self.campo(dati, "Occupati (ULA)", "occupati_ula", 560, 65)
-        self.campo(dati, "Codice ATECO prevalente", "ateco_prevalente", 50, 97,
-                   larghezza=459, elenco="ateco")
+        dati = self.pannello(bordo, 64, 243, 1025, 501, self.AZZURRO)
+        self.etichetta(dati, "Dati anagrafici soggetto proponente", 2, 1, grassetto=True)
+        self.campo(dati, "Ragione sociale", "ragione_sociale", 63, 39)
+        self.campo(dati, "Forma giuridica", "forma_giuridica", 383, 39)
+        self.campo(dati, "Codice fiscale", "codice_fiscale", 63, 79)
+        self.campo(dati, "Partita IVA", "partita_iva", 383, 79)
+        self.campo(dati, "Occupati (ULA)", "occupati_ula", 703, 79)
+        self.campo(dati, "Codice ATECO prevalente (Visura Camerale)", "ateco_prevalente", 63, 119,
+                   larghezza=576, elenco="ateco")
 
-        self.unita(dati, "Unità produttiva", "unita_produttiva", 143)
-        self.unita(dati, "Unità produttiva secondaria", "unita_secondaria", 255)
+        # Gli identificatori restano compatibili con le mappature esistenti.
+        self.unita(dati, "Sede legale", "unita_produttiva", 179)
+        self.unita(dati, "Progetto di investimento - Localizzazione prevista", "unita_secondaria", 319)
         self.campo(dati, "Codice ATECO dell’attività interessata (SECONDARIO)",
-                   "ateco_secondario", 50, 353, larghezza=459, elenco="ateco")
+                   "ateco_secondario", 63, 439, larghezza=576, elenco="ateco")
 
-        self.pulsante(bordo, "Genera File", self.genera_file, 661, 611, 155)
+        self.pulsante(bordo, "Genera File", self.genera_file, 831, 763, 194)
+
+    def apri_link_rna(self):
+        try:
+            config = json.loads(Path(__file__).with_name("config.json").read_text(encoding="utf-8-sig"))
+            url = config.get("link_rna", "https://www.rna.gov.it/trasparenza")
+            if not isinstance(url, str) or urlparse(url).scheme not in ("http", "https") or not urlparse(url).netloc:
+                raise ValueError("Configura link_rna con un indirizzo HTTP o HTTPS valido.")
+            if not webbrowser.open_new_tab(url):
+                raise RuntimeError("Impossibile aprire il browser. Indirizzo: " + url)
+        except Exception as errore:
+            messagebox.showerror("Link RNA", str(errore), parent=self)
 
     @staticmethod
     def pannello(parent, x, y, w, h, colore):
@@ -303,27 +369,27 @@ class BilancioApp(tk.Tk):
         label = tk.Label(parent, text=testo, bg=parent.cget("bg"), fg="black",
                          font=("Arial", 10, "bold" if grassetto else "normal"),
                          anchor="w", padx=0, pady=0)
-        label.place(x=x, y=y, height=16)
+        label.place(x=x, y=y, height=20)
         return label
 
     @staticmethod
     def pulsante(parent, testo, comando, x, y, larghezza):
         button = tk.Button(parent, text=testo, command=comando, bg=parent.cget("bg"),
                            fg="black", activebackground="#c7dec0", relief="solid",
-                           bd=1, padx=0, pady=0, cursor="hand2", font=("Arial", 9))
-        button.place(x=x, y=y, width=larghezza, height=20)
+                           bd=1, padx=0, pady=0, cursor="hand2", font=("Arial", 10))
+        button.place(x=x, y=y, width=larghezza, height=23)
         return button
 
     def riga_file(self, parent, titolo, chiave, y):
-        box = self.pannello(parent, 50, y, 409, 35, self.VERDE)
+        box = self.pannello(parent, 63, y, 513, 43, self.VERDE)
         self.etichetta(box, titolo, 2, 0)
         entry = tk.Entry(box, textvariable=self.sorgenti[chiave], relief="flat",
                          readonlybackground="white", state="readonly", bd=0)
-        entry.place(x=1, y=16, width=405, height=17)
+        entry.place(x=1, y=20, width=509, height=21)
         self.pulsante(parent, "Seleziona file", lambda: self.seleziona_file(chiave),
-                      509, y + 16, 104)
+                      639, y + 20, 130)
 
-    def campo(self, parent, titolo, chiave, x, y, larghezza=204, elenco=None):
+    def campo(self, parent, titolo, chiave, x, y, larghezza=256, elenco=None):
         self.etichetta(parent, titolo, x + 2, y, grassetto=True)
         valore = tk.StringVar(self)
         self.campi[chiave] = valore
@@ -334,14 +400,14 @@ class BilancioApp(tk.Tk):
             widget = tk.Entry(parent, textvariable=valore, relief="flat", bd=0,
                               bg="white", highlightthickness=1,
                               highlightbackground="white", highlightcolor="#218346")
-        widget.place(x=x, y=y + 16, width=larghezza, height=18)
+        widget.place(x=x, y=y + 20, width=larghezza, height=20)
 
     def unita(self, parent, titolo, prefisso, y):
         self.etichetta(parent, titolo, 2, y, grassetto=True)
         for testo, chiave, x, offset in (
-            ("Regione", "regione", 50, 32), ("Provincia", "provincia", 305, 32),
-            ("CAP", "cap", 50, 64), ("Comune", "comune", 305, 64),
-            ("Indirizzo e numero civico", "indirizzo", 560, 64),
+            ("Regione", "regione", 63, 40), ("Provincia", "provincia", 383, 40),
+            ("CAP", "cap", 63, 80), ("Comune", "comune", 383, 80),
+            ("Indirizzo e numero civico", "indirizzo", 703, 80),
         ):
             self.campo(parent, testo, f"{prefisso}_{chiave}", x, y + offset,
                        elenco=chiave if chiave in ELENCHI else None)
@@ -356,7 +422,7 @@ class BilancioApp(tk.Tk):
                 try:
                     _, mappature, _ = carica_config()
                     # La selezione del Bilancio importa soltanto i campi UI.
-                    mappature = [m for m in mappature if "campo_interfaccia" in m["destinazione"]]
+                    mappature = [m for m in mappature if m["destinazione"]["tipo"] == "interfaccia"]
                     valori = leggi_mappature(percorso, mappature, self.campi)
                     aggiorna_campi_interfaccia(self.campi, mappature, valori)
                 except Exception as errore:
@@ -386,7 +452,7 @@ class BilancioApp(tk.Tk):
             template, mappature, formato = carica_config()
             # In esportazione i campi UI sono sorgenti correnti, mai ricaricati.
             # Le mappature dirette Excel -> Excel restano indipendenti dai campi UI.
-            mappature = [m for m in mappature if "foglio" in m["destinazione"]]
+            mappature = [m for m in mappature if m["destinazione"]["tipo"] == "file"]
             if not mappature:
                 raise ValueError("Non sono configurate mappature verso il file Excel di output.")
             valori = leggi_mappature(bilancio, mappature, self.campi)
