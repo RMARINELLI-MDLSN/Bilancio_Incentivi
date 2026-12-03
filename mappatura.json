@@ -18,7 +18,7 @@
       "campo_interfaccia": "ragione_sociale"
     },
     "destinazione": {
-      "tipo": "file",
+      "tipo": "tool",
       "foglio": "SCHEDA FINALE",
       "cella": "D4"
     }
@@ -30,7 +30,7 @@
       "cella": "C2"
     },
     "destinazione": {
-      "tipo": "file",
+      "tipo": "tool",
       "foglio": "SCHEDA FINALE",
       "cella": "D7"
     }

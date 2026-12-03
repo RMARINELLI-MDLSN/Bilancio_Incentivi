@@ -13,11 +13,12 @@ Le mappature sono ora nel file mappatura.json, nel nuovo formato tipizzato.
 MAPPATURE
 Ogni elemento ha sorgente e destinazione, entrambe con tipo obbligatorio.
 Sorgenti ammesse:
+- {"tipo": "elenco", "foglio": "Foglio1", "cella": "A1"}
 - {"tipo": "bilancio", "foglio": "PRIMA SCHEDA", "cella": "C1"}
 - {"tipo": "interfaccia", "sezione": "", "campo_interfaccia": "ragione_sociale"}
 Destinazioni ammesse:
 - {"tipo": "interfaccia", "sezione": "", "campo_interfaccia": "ragione_sociale"}
-- {"tipo": "file", "foglio": "SCHEDA FINALE", "cella": "D4"}
+- {"tipo": "tool", "foglio": "SCHEDA FINALE", "cella": "D4"}
 
 Il vecchio attributo origine è sostituito da sorgente. Aggiorna eventuali
 configurazioni personalizzate aggiungendo tipo a entrambi i lati.
@@ -30,17 +31,19 @@ La configurazione inclusa applica:
 3. Bilancio PRIMA SCHEDA!C2 -> file SCHEDA FINALE!D7.
 
 COMPORTAMENTO
-Seleziona Bilancio esegue soltanto le mappature verso l’interfaccia.
+Seleziona Bilancio importa i campi collegati al bilancio; Seleziona file di
+Elenco trasparenza importa quelli collegati all’elenco. I campi dell’altro
+documento non vengono reimportati.
 Genera File esegue soltanto le mappature verso il file, senza reimportare
 i campi: modifiche e svuotamenti manuali vengono conservati.
 Il nome del file usa la ragione sociale corrente.
-Le mappature dirette bilancio -> file leggono i valori del Bilancio al
+Le mappature dirette bilancio/elenco -> tool leggono i valori del Bilancio al
 momento dell’esportazione: per C2 -> D7 il file deve essere disponibile.
 Per reimportare i campi, seleziona nuovamente il Bilancio.
 Le formule sorgente richiedono risultati già calcolati e salvati da Excel.
 Le sorgenti vuote svuotano le destinazioni; i campi UI sono testo e
 conservano gli zeri iniziali. Il template originale resta invariato.
-Elenco trasparenza non è ancora collegato alle mappature.
+Elenco trasparenza seleziona il documento .xlsx usato dalle sorgenti di tipo elenco.
 
 NOME E VERSIONE
 formato_nome_file ammette {ragione_sociale} e {data_esportazione}; deve
@@ -85,3 +88,19 @@ Esempio: {"tipo":"interfaccia", "sezione":"sede_legale", "campo_interfaccia":"co
 Le sezioni distinguono i campi omonimi; i nomi non validi sono segnalati.
 La configurazione inclusa usa sezione vuota come nell’esempio fornito.
 Genera File mantiene i valori correnti dell’interfaccia.
+
+TIPI AMMESSI
+Sorgente: bilancio, elenco, interfaccia.
+Destinazione: interfaccia, tool. Il precedente tipo file va sostituito con tool.
+Tool indica il nuovo Excel generato a partire dal template_output configurato.
+Elenco indica l’Excel .xlsx selezionato nel secondo campo Elenco trasparenza.
+Le sorgenti Excel hanno foglio e cella; i riferimenti UI hanno sezione e
+campo_interfaccia. La sezione vuota resta supportata.
+I documenti vengono richiesti solo quando le mappature eseguite li utilizzano.
+La configurazione inclusa conserva le tre mappature concordate; aggiungi
+quelle elenco usando i fogli e le celle effettivi del tuo documento.
+Esempio (da adattare):
+{
+  "sorgente": {"tipo": "elenco", "foglio": "Foglio1", "cella": "A1"},
+  "destinazione": {"tipo": "tool", "foglio": "SCHEDA FINALE", "cella": "D8"}
+}

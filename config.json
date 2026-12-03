@@ -1,8 +1,8 @@
 {
-  "template_output": "Template_Output.xlsx",
+  "template_output": "Tool_valutazione_OPP vers Bil Ordinario 01.12.26_.xlsx",
   "file_mappature": "mappatura.json",
   "formato_nome_file": "Tool_valutazione_OPP_{ragione_sociale}_{data_esportazione}.xlsx",
   "formato_data": "%Y%m%d_%H%M%S",
-  "link_rna": "https://www.rna.gov.it/trasparenza",
+  "link_rna": "https://www.incentivitalia.gov.it/rna/rna-trasparenza/aiuti",
   "versione": "1.0"
 }

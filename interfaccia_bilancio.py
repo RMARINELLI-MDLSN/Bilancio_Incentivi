@@ -144,7 +144,7 @@ def carica_config(percorso=None):
             campo = mappa.get(lato)
             if not isinstance(campo, dict):
                 raise ValueError(f"Mappatura {i}: manca {lato}.")
-            tipi = ("bilancio", "interfaccia") if lato == "sorgente" else ("interfaccia", "file")
+            tipi = ("bilancio", "elenco", "interfaccia") if lato == "sorgente" else ("interfaccia", "tool")
             if campo.get("tipo") not in tipi:
                 raise ValueError(f"Mappatura {i}: tipo {lato} non valido; valori ammessi: {', '.join(tipi)}.")
             if campo["tipo"] == "interfaccia":
@@ -185,7 +185,7 @@ def trova_foglio(libro, nome):
     raise ValueError(f'Foglio "{nome}" non trovato. Disponibili: {", ".join(libro.sheetnames)}')
 
 
-def leggi_mappature(bilancio, mappature, campi=None):
+def leggi_mappature(bilancio, mappature, campi=None, elenco=""):
     """Risolve Excel e campi UI per dipendenze, indipendentemente dall'ordine.
 
     I campi con una mappatura in ingresso assumono il valore importato.
@@ -200,16 +200,20 @@ def leggi_mappature(bilancio, mappature, campi=None):
     libri = []
     risolti = {}
     in_corso = set()
-    sorgente = formule = None
+    documenti = {}
+    percorsi = {"bilancio": bilancio, "elenco": elenco}
     try:
-        if any(m["sorgente"]["tipo"] == "bilancio" for m in mappature):
-            percorso = Path(bilancio)
+        for tipo in ("bilancio", "elenco"):
+            if not any(m["sorgente"]["tipo"] == tipo for m in mappature):
+                continue
+            percorso = Path(percorsi[tipo])
             if not percorso.is_file() or percorso.suffix.lower() != ".xlsx":
-                raise ValueError("Seleziona un file Bilancio Excel in formato .xlsx.")
+                raise ValueError(f"Seleziona un file {tipo} Excel in formato .xlsx.")
             sorgente = load_workbook(percorso, data_only=True)
             libri.append(sorgente)
             formule = load_workbook(percorso, data_only=False)
             libri.append(formule)
+            documenti[tipo] = (sorgente, formule)
 
         def risolvi(indice):
             if indice in risolti:
@@ -228,13 +232,14 @@ def leggi_mappature(bilancio, mappature, campi=None):
                 else:
                     raise ValueError(f"Valore del campo interfaccia non disponibile: {nome}.")
             else:
+                sorgente, formule = documenti[origine["tipo"]]
                 valore = trova_foglio(sorgente, origine["foglio"])[origine["cella"]].value
                 if valore is None:
                     originale = trova_foglio(formule, origine["foglio"])[origine["cella"]]
                     if originale.data_type == "f":
                         riferimento = f'{origine["foglio"]}!{origine["cella"]}'
                         raise ValueError(f"{riferimento}: formula senza risultato salvato. "
-                                         "Apri il Bilancio in Excel, ricalcola, salva e riprova.")
+                                         f"Apri il file {origine['tipo']} in Excel, ricalcola, salva e riprova.")
             risolti[indice] = valore
             in_corso.remove(indice)
             return valore
@@ -252,13 +257,16 @@ def aggiorna_campi_interfaccia(campi, mappature, valori):
             campi[campo].set("" if valore is None else str(valore))
 
 
-def esporta_excel(bilancio, template, destinazione, mappature, valori=None):
+def esporta_excel(bilancio, template, destinazione, mappature, valori=None, elenco=""):
     """Copia i valori configurati preservando gli altri contenuti del template."""
     bilancio, template, destinazione = map(Path, (bilancio, template, destinazione))
-    if destinazione.resolve() in (bilancio.resolve(), template.resolve()):
-        raise ValueError("Il file generato deve essere diverso da Bilancio e template.")
+    protetti = {bilancio.resolve(), template.resolve()}
+    if elenco:
+        protetti.add(Path(elenco).resolve())
+    if destinazione.resolve() in protetti:
+        raise ValueError("Il file generato deve essere diverso da Bilancio, Elenco e template.")
     if valori is None:
-        valori = leggi_mappature(bilancio, mappature)
+        valori = leggi_mappature(bilancio, mappature, elenco=elenco)
     if len(valori) != len(mappature):
         raise ValueError("Il numero di valori non corrisponde alle mappature.")
     libro = load_workbook(template)
@@ -415,20 +423,31 @@ class BilancioApp(tk.Tk):
     def seleziona_file(self, chiave):
         percorso = filedialog.askopenfilename(
             parent=self, title="Seleziona " + chiave.replace("_", " "),
-            filetypes=([("Excel", "*.xlsx")] if chiave == "bilancio" else
-                       [("Documenti", "*.xlsx *.xls *.csv *.pdf *.xml"), ("Tutti i file", "*")]))
-        if percorso:
-            if chiave == "bilancio":
-                try:
-                    _, mappature, _ = carica_config()
-                    # La selezione del Bilancio importa soltanto i campi UI.
-                    mappature = [m for m in mappature if m["destinazione"]["tipo"] == "interfaccia"]
-                    valori = leggi_mappature(percorso, mappature, self.campi)
-                    aggiorna_campi_interfaccia(self.campi, mappature, valori)
-                except Exception as errore:
-                    messagebox.showerror("Lettura Bilancio non riuscita", str(errore), parent=self)
-                    return
-            self.sorgenti[chiave].set(percorso)
+            filetypes=[("Excel", "*.xlsx")])
+        if not percorso:
+            return
+        try:
+            _, mappature, _ = carica_config()
+            tipo = "bilancio" if chiave == "bilancio" else "elenco"
+            # Importa solo i campi legati al documento appena selezionato.
+            candidati = [m for m in mappature if m["destinazione"]["tipo"] == "interfaccia"]
+            selezionate = [m for m in candidati if m["sorgente"]["tipo"] == tipo]
+            while True:
+                campi_importati = {m["destinazione"]["campo_interfaccia"] for m in selezionate}
+                aggiunte = [m for m in candidati if m not in selezionate
+                           and m["sorgente"]["tipo"] == "interfaccia"
+                           and m["sorgente"]["campo_interfaccia"] in campi_importati]
+                if not aggiunte:
+                    break
+                selezionate.extend(aggiunte)
+            bilancio = percorso if tipo == "bilancio" else self.sorgenti["bilancio"].get()
+            elenco = percorso if tipo == "elenco" else self.sorgenti["elenco_trasparenza"].get()
+            valori = leggi_mappature(bilancio, selezionate, self.campi, elenco=elenco)
+            aggiorna_campi_interfaccia(self.campi, selezionate, valori)
+        except Exception as errore:
+            messagebox.showerror("Lettura file non riuscita", str(errore), parent=self)
+            return
+        self.sorgenti[chiave].set(percorso)
 
     def raccogli_dati(self):
         dati = {chiave: valore.get().strip() for chiave, valore in self.campi.items()}
@@ -447,15 +466,16 @@ class BilancioApp(tk.Tk):
 
     def genera_file(self):
         bilancio = self.sorgenti["bilancio"].get()
+        elenco = self.sorgenti["elenco_trasparenza"].get()
         try:
             # Riletta a ogni clic: non occorre riavviare dopo una modifica.
             template, mappature, formato = carica_config()
             # In esportazione i campi UI sono sorgenti correnti, mai ricaricati.
             # Le mappature dirette Excel -> Excel restano indipendenti dai campi UI.
-            mappature = [m for m in mappature if m["destinazione"]["tipo"] == "file"]
+            mappature = [m for m in mappature if m["destinazione"]["tipo"] == "tool"]
             if not mappature:
                 raise ValueError("Non sono configurate mappature verso il file Excel di output.")
-            valori = leggi_mappature(bilancio, mappature, self.campi)
+            valori = leggi_mappature(bilancio, mappature, self.campi, elenco=elenco)
             cartella = filedialog.askdirectory(parent=self, title="Scegli dove salvare il file generato")
             if not cartella:
                 return
@@ -463,7 +483,7 @@ class BilancioApp(tk.Tk):
             if percorso.exists() and not messagebox.askyesno(
                     "File già presente", f"Sostituire {percorso.name}?", parent=self):
                 return
-            vuote = esporta_excel(bilancio, template, percorso, mappature, valori)
+            vuote = esporta_excel(bilancio, template, percorso, mappature, valori, elenco=elenco)
         except Exception as errore:
             messagebox.showerror("Esportazione non riuscita", str(errore), parent=self)
             return
